@@ -1,0 +1,30 @@
+appId: com.aura.musiccompanion
+productName: aura kpd
+directories:
+  buildResources: build
+  output: dist
+files:
+  - 'out/**/*'
+  - 'package.json'
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: '${productName}-${version}-Windows-Setup.${ext}'
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+mac:
+  icon: build/icon.png
+  category: public.app-category.music
+  target:
+    - target: dmg
+      arch:
+        - universal
+  artifactName: '${productName}-${version}-macOS.${ext}'
+  extendInfo:
+    NSAppleEventsUsageDescription: 'Aura needs permission to read the currently playing song from Apple Music and Spotify.'
