@@ -96,11 +96,12 @@ public class AuraMediaListenerService extends NotificationListenerService {
 
                 if (bmp != null) {
                     Bitmap scaled = Bitmap.createScaledBitmap(bmp, 320, 320, true);
-                    cachedPalette = extractPalette(scaled);
+                    cachedPalette = extractPalette(scaled, coverKey);
                     ByteArrayOutputStream baos = new ByteArrayOutputStream();
                     scaled.compress(Bitmap.CompressFormat.JPEG, 84, baos);
                     cachedCoverDataUrl = "data:image/jpeg;base64," + Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
                 } else {
+                    cachedPalette = seedJewelPalette(coverKey);
                     String uri = safeStr(meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI));
                     if (uri.isEmpty()) uri = safeStr(meta.getString(MediaMetadata.METADATA_KEY_ART_URI));
                     if (uri.isEmpty()) uri = safeStr(meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI));
@@ -167,25 +168,98 @@ public class AuraMediaListenerService extends NotificationListenerService {
         return "TV Media";
     }
 
-    private static String[] extractPalette(Bitmap bmp) {
+    /**
+     * 24-Hue-Bucket Album Color Extractor: scans a 24x24 grid (576 pixels) across
+     * the full album artwork and selects 4 distinct, vivid colors across the full
+     * 360-degree spectrum (reds, violets, emeralds, magentas, golds, teals).
+     */
+    private static String[] extractPalette(Bitmap bmp, String seedKey) {
         int w = bmp.getWidth(), h = bmp.getHeight();
-        int[][] pts = new int[][]{{w / 4, h / 4}, {3 * w / 4, h / 4}, {w / 4, 3 * h / 4}, {3 * w / 4, 3 * h / 4}};
-        String[] out = new String[4];
+        float[] weight = new float[24];
+        float[] hueSum = new float[24];
+        float[] satSum = new float[24];
+        float[] valSum = new float[24];
         float[] hsv = new float[3];
-        for (int i = 0; i < 4; i++) {
-            int px = bmp.getPixel(pts[i][0], pts[i][1]);
-            Color.colorToHSV(px, hsv);
-            // Boost chroma & brightness so ambient edge glow stays vivid on TV
-            if (hsv[1] < 0.25f) {
-                hsv[0] = (210f + i * 35f) % 360f;
-                hsv[1] = 0.65f;
-            } else {
-                hsv[1] = Math.min(1f, Math.max(0.55f, hsv[1] * 1.2f));
+
+        int stepX = Math.max(1, w / 24);
+        int stepY = Math.max(1, h / 24);
+        for (int y = stepY / 2; y < h; y += stepY) {
+            for (int x = stepX / 2; x < w; x += stepX) {
+                int px = bmp.getPixel(x, y);
+                Color.colorToHSV(px, hsv);
+                float sat = hsv[1], val = hsv[2];
+                // Skip pure black, pure white, and muddy grey pixels
+                if (sat < 0.14f || val < 0.12f || (sat < 0.20f && val > 0.88f)) continue;
+                int b = ((int) (hsv[0] / 15f)) % 24;
+                float wt = sat * sat * (0.45f + val);
+                weight[b] += wt;
+                hueSum[b] += hsv[0] * wt;
+                satSum[b] += sat * wt;
+                valSum[b] += val * wt;
             }
-            hsv[2] = Math.min(1f, Math.max(0.68f, hsv[2] * 1.15f));
+        }
+
+        // Rank all 24 hue buckets by visual richness
+        Integer[] order = new Integer[24];
+        for (int i = 0; i < 24; i++) order[i] = i;
+        java.util.Arrays.sort(order, (a, b) -> Float.compare(weight[b], weight[a]));
+
+        float[] chosenHue = new float[4];
+        float[] chosenSat = new float[4];
+        float[] chosenVal = new float[4];
+        int found = 0;
+
+        // First pass: pick distinct hues at least 30 degrees apart
+        for (int idx : order) {
+            if (found >= 4 || weight[idx] <= 0.01f) break;
+            float hue = hueSum[idx] / weight[idx];
+            boolean tooClose = false;
+            for (int j = 0; j < found; j++) {
+                float diff = Math.abs(hue - chosenHue[j]);
+                if (diff > 180f) diff = 360f - diff;
+                if (diff < 32f) { tooClose = true; break; }
+            }
+            if (!tooClose) {
+                chosenHue[found] = hue;
+                chosenSat[found] = Math.min(1f, Math.max(0.62f, (satSum[idx] / weight[idx]) * 1.28f));
+                chosenVal[found] = Math.min(1f, Math.max(0.76f, (valSum[idx] / weight[idx]) * 1.15f));
+                found++;
+            }
+        }
+
+        if (found == 0) return seedJewelPalette(seedKey);
+
+        // If album is monochrome-accented (1-3 colors), enrich remaining slots with harmonious triadic/analogous hues
+        float[] offsets = new float[]{42f, 145f, 220f, 300f};
+        float baseH = chosenHue[0];
+        while (found < 4) {
+            chosenHue[found] = (baseH + offsets[found - 1]) % 360f;
+            chosenSat[found] = 0.78f;
+            chosenVal[found] = 0.88f;
+            found++;
+        }
+
+        String[] out = new String[4];
+        for (int i = 0; i < 4; i++) {
+            hsv[0] = chosenHue[i];
+            hsv[1] = chosenSat[i];
+            hsv[2] = chosenVal[i];
             int vivid = Color.HSVToColor(hsv);
             out[i] = String.format("#%06X", (0xFFFFFF & vivid));
         }
         return out;
+    }
+
+    private static String[] seedJewelPalette(String key) {
+        String[][] presets = new String[][]{
+            {"#F43F5E", "#A855F7", "#EC4899", "#FB923C"}, // Crimson Violet Rose
+            {"#10B981", "#06B6D4", "#8B5CF6", "#34D399"}, // Emerald Teal Violet
+            {"#FF3D71", "#FF9F1C", "#C026D3", "#38BDF8"}, // Neon Sunset Magenta
+            {"#8B5CF6", "#EC4899", "#06B6D4", "#F43F5E"}, // Amethyst Prism
+            {"#F97316", "#EF4444", "#D946EF", "#FACC15"}, // Ember Orchid Gold
+            {"#14B8A6", "#6366F1", "#F472B6", "#22D3EE"}  // Lagoon Indigo Pink
+        };
+        int h = Math.abs((key == null ? "" : key).hashCode());
+        return presets[h % presets.length];
     }
 }
