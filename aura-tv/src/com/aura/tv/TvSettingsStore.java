@@ -31,6 +31,7 @@ public class TvSettingsStore {
             o.put("translationColor", p.getString("translationColor", "#FDE68A"));
             o.put("floatingOverlay", p.getBoolean("floatingOverlay", false));
             o.put("tvIslandEnabled", p.getBoolean("tvIslandEnabled", true));
+            o.put("colorMode", p.getString("colorMode", "album-vivid"));
         } catch (Exception ignored) {}
         return o;
     }
@@ -59,6 +60,7 @@ public class TvSettingsStore {
             if (patch.has("translationColor")) ed.putString("translationColor", patch.optString("translationColor", "#FDE68A"));
             if (patch.has("floatingOverlay")) ed.putBoolean("floatingOverlay", patch.optBoolean("floatingOverlay", false));
             if (patch.has("tvIslandEnabled")) ed.putBoolean("tvIslandEnabled", patch.optBoolean("tvIslandEnabled", true));
+            if (patch.has("colorMode")) ed.putString("colorMode", patch.optString("colorMode", "album-vivid"));
         } catch (Exception ignored) {}
         ed.apply();
         return load(ctx);
